@@ -383,6 +383,8 @@ class TestSaxHandler(unittest.TestCase):
         h.startElement("foo", AttributesImpl({}))
         h.characters("baz")
         self.assertEqual("baz", h.root.children[0].cdata)
+        h.characters("!")
+        self.assertEqual("baz!", h.root.children[0].cdata)
 
 
 class FigsTestCase(unittest.TestCase):
@@ -492,6 +494,28 @@ class CDataHandlingTestCase(unittest.TestCase):
         """Test elements with mixed text and child elements"""
         o = untangle.parse("<root>Before<child/>After</root>")
         self.assertEqual("BeforeAfter", o.root.cdata)
+
+    def test_fragmented_text_stays_with_its_element(self):
+        root = untangle.parse(
+            "<root>\n  <a>one&amp;two<b>三</b>four</a>\n"
+            "  <a/><a><![CDATA[<x>]]>five</a>\n</root>"
+        ).root
+        self.assertEqual(root.cdata, "\n  \n  \n")
+        self.assertEqual([a.cdata for a in root.a], ["one&twofour", "", "<x>five"])
+        self.assertEqual(root.a[0].b.cdata, "三")
+
+    def test_indentation_is_added_once_per_parent(self):
+        # Count text updates instead of relying on wall-clock timings.
+        with mock.patch.object(
+            untangle.Element,
+            "add_cdata",
+            autospec=True,
+            side_effect=untangle.Element.add_cdata,
+        ) as add_cdata:
+            root = untangle.parse("<root>" + "<item/>\n  " * 1000 + "</root>").root
+        self.assertEqual(root.cdata, "\n  " * 1000)
+        self.assertEqual(len(root.children), 1000)
+        self.assertEqual(add_cdata.call_count, 1)
 
 
 class LargeXmlTestCase(unittest.TestCase):

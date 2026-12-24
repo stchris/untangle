@@ -17,6 +17,7 @@ import os
 import xml.sax
 import xml.sax.handler
 import xml.sax.xmlreader
+from collections import defaultdict
 from io import StringIO
 
 from defusedxml.sax import make_parser
@@ -153,6 +154,26 @@ class Handler(xml.sax.handler.ContentHandler):
             self.elements[-1].add_cdata(content)
 
 
+class _BufferedHandler(Handler):
+    """Batch text updates for parse(), leaving direct Handler users unchanged."""
+
+    def __init__(self):
+        super().__init__()
+        # Only one element is open at each depth. Siblings reuse the depth
+        # after endElement has removed the previous element's fragments.
+        self._text: defaultdict[int, list[str]] = defaultdict(list)
+
+    def characters(self, content: str) -> None:
+        if self.elements:
+            self._text[len(self.elements)].append(content)
+
+    def endElement(self, name):
+        parts = self._text.pop(len(self.elements), None)
+        if parts:
+            self.elements[-1].add_cdata("".join(parts))
+        super().endElement(name)
+
+
 def parse(filename, **parser_features):
     """
     Interprets the given string as a filename, URL or XML data string,
@@ -184,7 +205,7 @@ def parse(filename, **parser_features):
     parser = make_parser()
     for feature, value in parser_features.items():
         parser.setFeature(getattr(xml.sax.handler, feature), value)
-    sax_handler = Handler()
+    sax_handler = _BufferedHandler()
     parser.setContentHandler(sax_handler)
     if isinstance(filename, os.PathLike):
         with open(filename, "rb") as source:
